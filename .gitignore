@@ -1,0 +1,80 @@
+﻿# Java and Maven
+target/
+!**/src/main/**/target/
+!**/src/test/**/target/
+.mvn/wrapper/maven-wrapper.jar
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+.kotlin
+
+# IntelliJ IDEA
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# Eclipse and Spring Tools
+.apt_generated/
+.classpath
+.factorypath
+.project
+.settings/
+.springBeans
+.sts4-cache
+
+# NetBeans
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+
+# VS Code
+.vscode/
+
+# Operating systems
+.DS_Store
+Thumbs.db
+
+# Frontend dependencies and generated files
+**/node_modules/
+**/.next/
+**/.turbo/
+**/.cache/
+**/coverage/
+**/dist/
+*.tsbuildinfo
+
+# Application runtime data
+**/uploads/
+**/logs/
+
+# Local Claude configuration
+.claude/
+
+# Environment files: ignore private files, retain example templates
+.env
+.env.*
+!.env.example
+!.env.*.example
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.*.example
+
+# Private keys and credential stores
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.ppk
+
+# Backup files
+*.bak
+*.bak-*
+*.backup
+*.backup-*
+*~

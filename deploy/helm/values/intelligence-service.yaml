@@ -1,0 +1,16 @@
+nameOverride: intelligence-service
+service:
+  port: 8086
+database:
+  name: intel_db
+# Sits inside the payment latency budget, so it gets CPU headroom and scales early.
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+autoscaling:
+  targetCPUUtilizationPercentage: 60
+serviceMonitor:
+  enabled: true

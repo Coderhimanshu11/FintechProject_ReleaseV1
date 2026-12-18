@@ -1,0 +1,184 @@
+@import 'tailwindcss';
+
+/*
+ * A small, deliberate token set. Both themes are designed rather than one being an
+ * automatic inversion of the other: an inverted light palette produces grey-on-grey
+ * text and financial data has to stay legible.
+ */
+@theme {
+  --color-surface: #ffffff;
+  --color-surface-raised: #f7f8fa;
+  --color-surface-sunken: #eef0f4;
+  --color-border: #dfe3ea;
+  --color-ink: #101828;
+  --color-ink-secondary: #475467;
+  --color-ink-muted: #667085;
+
+  --color-brand: #1f5eff;
+  --color-brand-ink: #ffffff;
+
+  /* Status colours are reserved: never reused as a chart series. */
+  --color-positive: #067647;
+  --color-positive-soft: #ecfdf3;
+  --color-negative: #b42318;
+  --color-negative-soft: #fef3f2;
+  --color-warning: #b54708;
+  --color-warning-soft: #fffaeb;
+  --color-info: #175cd3;
+  --color-info-soft: #eff8ff;
+
+  /* Categorical series, assigned in fixed order and never cycled. */
+  --color-series-1: #1f5eff;
+  --color-series-2: #7f56d9;
+  --color-series-3: #0e9384;
+  --color-series-4: #dd2590;
+  --color-series-5: #b54708;
+  --color-series-6: #475467;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --color-surface: #0f1117;
+    --color-surface-raised: #171a21;
+    --color-surface-sunken: #1e222b;
+    --color-border: #2a2f3a;
+    --color-ink: #f2f4f7;
+    --color-ink-secondary: #b9c0cc;
+    --color-ink-muted: #8b93a1;
+
+    --color-brand: #6c93ff;
+    --color-brand-ink: #0f1117;
+
+    --color-positive: #47cd89;
+    --color-positive-soft: #0d2a1d;
+    --color-negative: #f97066;
+    --color-negative-soft: #2d1210;
+    --color-warning: #f79009;
+    --color-warning-soft: #2b1c05;
+    --color-info: #53b1fd;
+    --color-info-soft: #0c1d33;
+
+    --color-series-1: #6c93ff;
+    --color-series-2: #b28bff;
+    --color-series-3: #3ec9b6;
+    --color-series-4: #f670c7;
+    --color-series-5: #f79009;
+    --color-series-6: #98a2b3;
+  }
+}
+
+:root[data-theme='dark'] {
+  --color-surface: #0f1117;
+  --color-surface-raised: #171a21;
+  --color-surface-sunken: #1e222b;
+  --color-border: #2a2f3a;
+  --color-ink: #f2f4f7;
+  --color-ink-secondary: #b9c0cc;
+  --color-ink-muted: #8b93a1;
+  --color-brand: #6c93ff;
+  --color-brand-ink: #0f1117;
+  --color-positive: #47cd89;
+  --color-positive-soft: #0d2a1d;
+  --color-negative: #f97066;
+  --color-negative-soft: #2d1210;
+  --color-warning: #f79009;
+  --color-warning-soft: #2b1c05;
+  --color-info: #53b1fd;
+  --color-info-soft: #0c1d33;
+  --color-series-1: #6c93ff;
+  --color-series-2: #b28bff;
+  --color-series-3: #3ec9b6;
+  --color-series-4: #f670c7;
+  --color-series-5: #f79009;
+  --color-series-6: #98a2b3;
+}
+
+/*
+ * Depth and voice tokens. Shadows are hue-biased toward the ink colour rather than pure
+ * black so elevation reads as light, not dirt; the brand gradient is reserved for the
+ * few "hero" moments (login panel, balance card) so it stays special.
+ */
+:root {
+  --shadow-card: 0 1px 2px rgb(16 24 40 / 0.04), 0 1px 3px rgb(16 24 40 / 0.06);
+  --shadow-card-hover: 0 4px 8px rgb(16 24 40 / 0.06), 0 12px 24px rgb(16 24 40 / 0.08);
+  --gradient-brand: linear-gradient(135deg, #1f5eff 0%, #173ec4 55%, #101d63 100%);
+  --gradient-brand-soft: radial-gradient(1200px 500px at 20% -10%, rgb(31 94 255 / 0.08), transparent 60%);
+}
+
+:root[data-theme='dark'] {
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-card-hover: 0 6px 16px rgb(0 0 0 / 0.5);
+  --gradient-brand: linear-gradient(135deg, #2b56d9 0%, #1c3aa0 55%, #10194d 100%);
+  --gradient-brand-soft: radial-gradient(1200px 500px at 20% -10%, rgb(108 147 255 / 0.07), transparent 60%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-card-hover: 0 6px 16px rgb(0 0 0 / 0.5);
+    --gradient-brand: linear-gradient(135deg, #2b56d9 0%, #1c3aa0 55%, #10194d 100%);
+    --gradient-brand-soft: radial-gradient(1200px 500px at 20% -10%, rgb(108 147 255 / 0.07), transparent 60%);
+  }
+}
+
+html,
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-body), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The display voice: headlines, the wordmark, hero numbers. Used sparingly on purpose. */
+.display {
+  font-family: var(--font-display), var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* Uppercase micro-labels (nav sections, stat captions). */
+.overline {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+
+::selection {
+  background: var(--color-brand);
+  color: var(--color-brand-ink);
+}
+
+/* Quiet scrollbars that match the surface instead of shouting over it. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
+}
+
+/*
+ * Amounts are tabular so digits align down a column. Without this, a statement's
+ * numbers wander and comparing them takes real effort.
+ */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+/* Visible focus, always. Removing the outline fails keyboard users silently. */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

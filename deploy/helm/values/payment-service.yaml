@@ -1,0 +1,9 @@
+nameOverride: payment-service
+service:
+  port: 8082
+database:
+  name: payment_db
+autoscaling:
+  maxReplicas: 12
+serviceMonitor:
+  enabled: true

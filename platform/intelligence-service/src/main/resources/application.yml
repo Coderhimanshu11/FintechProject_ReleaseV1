@@ -1,0 +1,78 @@
+server:
+  port: 8086
+
+spring:
+  application:
+    name: intelligence-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5433/intel_db
+    username: platform
+    password: "${PLATFORM_POSTGRES_PASSWORD}"
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: localhost:9093
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8083/.well-known/jwks.json
+
+intelligence:
+  topics:
+    payments: fintech.payments.v1
+    ledger-entries: fintech.ledger.entries.v1
+  # Risk-team tunables. These are the numbers that change weekly; they must never
+  # require a code change (design §5).
+  rules:
+    velocity-count-per-hour: 5
+    velocity-amount-per-hour-minor: 500000     # 5,000.00
+    large-amount-minor: 200000                 # 2,000.00
+    amount-anomaly-multiplier: 10
+    review-score: 40
+    reject-score: 70
+  assistant:
+    api-key: ${ANTHROPIC_API_KEY:}
+    model: claude-opus-5
+    max-tokens: 1024
+  security:
+    enabled: ${PLATFORM_SECURITY_ENABLED:false}
+
+management:
+  metrics:
+    distribution:
+      # Buckets, not per-instance percentiles: a fleet quantile must be computed from
+      # summable buckets, and both Grafana and the alert rules query across every pod.
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 100ms,250ms,500ms,1s
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  otlp:
+    tracing:
+      endpoint: http://localhost:4318/v1/traces
+  tracing:
+    sampling:
+      probability: 1.0
+
+logging:
+  structured:
+    format:
+      console: ecs

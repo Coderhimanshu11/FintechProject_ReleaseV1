@@ -1,0 +1,60 @@
+# Defaults shared by every service; per-service files override only what differs.
+nameOverride: ""
+
+image:
+  repository: ghcr.io/fintech
+  # Set by CI to the git SHA. Never "latest": a rollback must be able to name an
+  # exact artifact, and "latest" makes two clusters running "the same version"
+  # a coincidence rather than a guarantee.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+service:
+  port: 8080
+
+replicaCount: 2
+
+database:
+  name: ""
+
+# Extra environment on top of the shared ConfigMap/Secret.
+env: {}
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    # Memory only. A CPU limit throttles the JVM via CFS and produces latency
+    # cliffs far worse than the noisy-neighbour risk it prevents.
+    memory: 1Gi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+  scaleDownStabilizationSeconds: 300
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+probes:
+  # Generous startup budget: JVM boot plus Flyway migration. Liveness must not be
+  # allowed to fire during that window or the deploy never converges.
+  startupFailureThreshold: 30
+  startupPeriodSeconds: 5
+  readinessPeriodSeconds: 10
+  livenessPeriodSeconds: 15
+
+terminationGracePeriodSeconds: 45
+
+config:
+  name: platform-config
+secret:
+  name: platform-secrets
+
+serviceMonitor:
+  enabled: false
+  interval: 15s

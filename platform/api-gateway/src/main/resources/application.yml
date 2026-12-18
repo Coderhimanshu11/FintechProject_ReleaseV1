@@ -1,0 +1,141 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  data:
+    redis:
+      host: ${GATEWAY_REDIS_HOST:localhost}
+      port: ${GATEWAY_REDIS_PORT:6380}
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            connect-timeout: 1000
+            # Shorter than any sane client timeout, so the caller sees a clean error
+            # instead of a socket that dies underneath it.
+            response-timeout: 10s
+          default-filters:
+            # Rate limiting applies to every route. Declaring it per-route would mean a
+            # new route silently ships unprotected.
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: ${GATEWAY_RATE_REPLENISH:50}
+                redis-rate-limiter.burstCapacity: ${GATEWAY_RATE_BURST:100}
+                redis-rate-limiter.requestedTokens: 1
+                key-resolver: "#{@principalKeyResolver}"
+
+          # Route order matters: the first match wins, so specific paths precede general
+          # ones. Every route strips the /api prefix, because the public URL space is
+          # deliberately decoupled from the services' own paths.
+          routes:
+            # --- public: this is where tokens come from -------------------------------
+            - id: identity-auth
+              uri: ${GATEWAY_IDENTITY_URI:http://localhost:8083}
+              predicates:
+                - Path=/api/v1/auth/**,/api/v1/mfa/**,/api/v1/.well-known/**
+              filters:
+                - StripPrefix=1
+
+            # --- money path ------------------------------------------------------------
+            - id: payment
+              uri: ${GATEWAY_PAYMENT_URI:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/payments/**
+              filters:
+                - StripPrefix=1
+
+            - id: ledger
+              uri: ${GATEWAY_LEDGER_URI:http://localhost:8081}
+              predicates:
+                - Path=/api/v1/accounts/**,/api/v1/recon/**
+              filters:
+                - StripPrefix=1
+
+            # --- products ----------------------------------------------------------------
+            - id: customer
+              uri: ${GATEWAY_CUSTOMER_URI:http://localhost:8084}
+              predicates:
+                - Path=/api/v1/customers/**,/api/v1/kyc/**
+              filters:
+                - StripPrefix=1
+
+            - id: credit
+              uri: ${GATEWAY_CREDIT_URI:http://localhost:8085}
+              predicates:
+                - Path=/api/v1/loan-applications/**,/api/v1/loans/**,/api/v1/credit-lines/**,/api/v1/cards/**
+              filters:
+                - StripPrefix=1
+
+            - id: intelligence
+              uri: ${GATEWAY_INTELLIGENCE_URI:http://localhost:8086}
+              predicates:
+                - Path=/api/v1/risk/**
+              filters:
+                - StripPrefix=1
+
+            - id: notification
+              uri: ${GATEWAY_NOTIFICATION_URI:http://localhost:8087}
+              predicates:
+                - Path=/api/v1/notifications/**,/api/v1/preferences/**
+              filters:
+                - StripPrefix=1
+
+            # WebSocket upgrade passthrough. No StripPrefix: the handshake path must
+            # reach the service exactly as the browser sent it.
+            - id: notification-ws
+              uri: ${GATEWAY_NOTIFICATION_WS_URI:ws://localhost:8087}
+              predicates:
+                - Path=/ws/**
+
+          # NOTE: there is deliberately NO route for /internal/**. Batch triggers and
+          # service-to-service endpoints must be unreachable from the edge; exposing them
+          # would put POST /internal/batch/accrual one firewall rule from the internet.
+
+gateway:
+  rate-limit:
+    replenish-rate: 50
+    burst-capacity: 100
+    requested-tokens: 1
+  cors:
+    allowed-origins:
+      - http://localhost:3000
+      - http://localhost:5173
+    allowed-methods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
+    max-age-seconds: 3600
+  downstream:
+    response-timeout-ms: 10000
+    connect-timeout-ms: 1000
+
+spring.security.oauth2.resourceserver.jwt.jwk-set-uri: ${GATEWAY_JWKS_URI:http://localhost:8083/.well-known/jwks.json}
+
+management:
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 50ms,100ms,250ms,1s
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway
+  endpoint:
+    health:
+      # Liveness must never depend on a downstream. A single failing service restarting
+      # every gateway pod turns one product outage into a total one (design §17).
+      probes:
+        enabled: true
+  otlp:
+    tracing:
+      endpoint: ${GATEWAY_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  tracing:
+    sampling:
+      probability: 1.0
+
+logging:
+  structured:
+    format:
+      console: ecs

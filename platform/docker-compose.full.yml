@@ -1,0 +1,277 @@
+# The whole platform on one machine: infrastructure plus every service.
+#
+#   mvn -f platform/pom.xml verify        # produce the jars
+#   ./build-images.ps1                    # package them
+#   docker compose -f docker-compose.full.yml up -d
+#
+# Services talk to each other by container name on the compose network, which is why
+# every URL here differs from the localhost values in application.yml — configuration
+# is environment, never baked into the image (design §2).
+name: fintech-platform
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?Set PLATFORM_POSTGRES_PASSWORD}"
+    volumes:
+      - platform-pg:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  kafka:
+    image: apache/kafka-native:3.8.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    # No healthcheck: the native image ships no shell or CLI scripts to probe with.
+    # Dependents use service_started and tolerate an unavailable broker anyway —
+    # events wait safely in each service's outbox.
+
+  minio:
+    image: docker.io/pgsty/silo:RELEASE.2026-12-07T07-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: platform
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - platform-minio:/data
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus-compose.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+  # --- platform services -------------------------------------------------------
+
+  ledger-service:
+    image: fintech/ledger-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledger_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8081:8081"
+
+  payment-service:
+    image: fintech/payment-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka: {condition: service_started}
+      ledger-service: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      PAYMENT_SERVICE_CLIENT_SECRET: "${PAYMENT_SERVICE_CLIENT_SECRET:?set PAYMENT_SERVICE_CLIENT_SECRET}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      PAYMENT_LEDGER_BASE_URL: http://ledger-service:8081
+      PAYMENT_SUSPENSEACCOUNTID: "${PAYMENT_SUSPENSE_ACCOUNT_ID:?run setup.ps1 first to create the payment suspense account}"
+      PAYMENT_RISK_ENABLED: "true"
+      PAYMENT_RISK_BASE_URL: http://intelligence-service:8086
+      PAYMENT_SECURITY_IDENTITY_BASE_URL: http://identity-service:8083
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8082:8082"
+
+  identity-service:
+    image: fintech/identity-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      PAYMENT_SERVICE_CLIENT_SECRET: "${PAYMENT_SERVICE_CLIENT_SECRET:?set PAYMENT_SERVICE_CLIENT_SECRET}"
+      CREDIT_SERVICE_CLIENT_SECRET: "${CREDIT_SERVICE_CLIENT_SECRET:?set CREDIT_SERVICE_CLIENT_SECRET}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/identity_db
+      IDENTITY_ISSUER: http://identity-service:8083
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8083:8083"
+
+  customer-service:
+    image: fintech/customer-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_started}
+      minio: {condition: service_started}
+      identity-service: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/customer_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      # Pre-signed URLs are handed to the browser, so they must carry an address the
+      # browser can reach — not the compose-internal hostname.
+      CUSTOMER_STORAGE_ENDPOINT: http://minio:9000
+      CUSTOMER_STORAGE_PRESIGN_ENDPOINT: http://localhost:9000
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8084:8084"
+
+  intelligence-service:
+    image: fintech/intelligence-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/intel_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8086:8086"
+
+  credit-service:
+    image: fintech/credit-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      kafka: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/credit_db
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CREDIT_LEDGER_BASE_URL: http://ledger-service:8081
+      # The ledger mints its own UUIDv7 account ids, so the funding account cannot be a
+      # constant. setup.ps1 creates it, writes the id to platform/.env, and compose
+      # substitutes it here. Without this the service starts fine and every disbursement
+      # is rejected by the ledger as an unknown account.
+      CREDIT_FUNDING_ACCOUNT_ID: ${CREDIT_FUNDING_ACCOUNT_ID:?run setup.ps1 first to create the funding account}
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8085:8085"
+
+  notification-service:
+    image: fintech/notification-service:${TAG:-dev}
+    depends_on:
+      postgres: {condition: service_healthy}
+      kafka: {condition: service_started}
+    environment:
+      PLATFORM_POSTGRES_PASSWORD: "${PLATFORM_POSTGRES_PASSWORD:?set PLATFORM_POSTGRES_PASSWORD}"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notif_db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      # The stub email provider below. Pointing this at a real provider is the only
+      # change needed to deliver actual mail.
+      NOTIFICATION_EMAIL_BASE_URL: http://email-stub:8080
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://jaeger:4318/v1/traces
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://identity-service:8083/.well-known/jwks.json
+    ports:
+      - "8087:8087"
+
+  # The single front door. Started last: a route that 503s on first traffic because its
+  # downstream was not up yet is a bad first impression the ordering can simply avoid.
+  api-gateway:
+    image: fintech/api-gateway:${TAG:-dev}
+    depends_on:
+      redis: { condition: service_healthy }
+      identity-service: { condition: service_started }
+      ledger-service: { condition: service_started }
+      payment-service: { condition: service_started }
+      customer-service: { condition: service_started }
+      credit-service: { condition: service_started }
+      intelligence-service: { condition: service_started }
+      notification-service: { condition: service_started }
+    environment:
+      GATEWAY_REDIS_HOST: redis
+      GATEWAY_REDIS_PORT: "6379"
+      GATEWAY_LEDGER_URI: http://ledger-service:8081
+      GATEWAY_PAYMENT_URI: http://payment-service:8082
+      GATEWAY_IDENTITY_URI: http://identity-service:8083
+      GATEWAY_CUSTOMER_URI: http://customer-service:8084
+      GATEWAY_CREDIT_URI: http://credit-service:8085
+      GATEWAY_INTELLIGENCE_URI: http://intelligence-service:8086
+      GATEWAY_NOTIFICATION_URI: http://notification-service:8087
+      GATEWAY_NOTIFICATION_WS_URI: ws://notification-service:8087
+      GATEWAY_JWKS_URI: http://identity-service:8083/.well-known/jwks.json
+      GATEWAY_OTLP_ENDPOINT: http://jaeger:4318/v1/traces
+    ports:
+      - "8080:8080"
+
+  # Stand-in for the email provider so the local stack delivers end to end without
+  # anyone's SMTP credentials. Echoes every request back with a 200.
+  email-stub:
+    image: mendhak/http-https-echo:35
+    environment:
+      HTTP_PORT: "8080"
+
+  # Next.js Customer Portal
+  customer-portal:
+    image: fintech/customer-portal:${TAG:-dev}
+    build:
+      context: ../web/customer-portal
+      dockerfile: Dockerfile
+    depends_on:
+      api-gateway:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      HOSTNAME: "0.0.0.0"
+      GATEWAY_URL: http://api-gateway:8080
+      COOKIE_SECURE: "0"
+    ports:
+      - "3001:3001"
+
+volumes:
+  platform-pg:
+  platform-minio:

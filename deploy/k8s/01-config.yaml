@@ -1,0 +1,74 @@
+# Non-secret wiring shared by every service. Nothing here is baked into an image:
+# the same image runs in every environment and this decides how it is wired.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: platform-config
+  namespace: fintech
+data:
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
+  SPRING_DATA_REDIS_HOST: "redis"
+  SPRING_DATA_REDIS_PORT: "6379"
+  MANAGEMENT_OTLP_TRACING_ENDPOINT: "http://jaeger-collector:4318/v1/traces"
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: "http://identity-service:8083/.well-known/jwks.json"
+  PAYMENT_LEDGER_BASE_URL: "http://ledger-service:8081"
+  PAYMENT_RISK_BASE_URL: "http://intelligence-service:8086"
+  PAYMENT_RISK_ENABLED: "true"
+  PAYMENT_SECURITY_IDENTITY_BASE_URL: "http://identity-service:8083"
+  IDENTITY_ISSUER: "http://identity-service:8083"
+  PLATFORM_SECURITY_ENABLED: "true"
+---
+# Placeholders only. Real values are created out-of-band:
+#   kubectl -n fintech create secret generic platform-secrets \
+#     --from-literal=SPRING_DATASOURCE_PASSWORD=... --from-literal=...
+# In production this object is produced by External Secrets Operator from the cloud
+# secret manager, so no credential ever exists in git or in a developer's shell history.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: platform-secrets
+  namespace: fintech
+  annotations:
+    platform.fintech/managed-by: "external-secrets-operator (production) | kubectl (dev)"
+type: Opaque
+stringData:
+  SPRING_DATASOURCE_USERNAME: "REPLACE_ME"
+  SPRING_DATASOURCE_PASSWORD: "REPLACE_ME"
+  PAYMENT_SECURITY_CLIENT_SECRET: "REPLACE_ME"
+  CUSTOMER_STORAGE_ACCESS_KEY: "REPLACE_ME"
+  CUSTOMER_STORAGE_SECRET_KEY: "REPLACE_ME"
+  ANTHROPIC_API_KEY: "REPLACE_ME"
+  # client_credentials token carrying scope credit.batch, used by the accrual and sweep
+  # CronJobs. Scoped to those two endpoints only â€” a batch trigger must not be able to
+  # disburse a loan.
+  CREDIT_BATCH_TOKEN: "REPLACE_ME"
+---
+# Default-deny: a compromised pod cannot reach anything it was not explicitly
+# permitted to. Allow rules live next to each service below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: fintech
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# Every service may talk to any other service in the namespace and to infrastructure.
+# Deliberately namespace-scoped rather than per-pair: per-pair rules for six services
+# is 30 objects to maintain, and the trust boundary that matters is the namespace edge.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-intra-namespace
+  namespace: fintech
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+        # Prometheus scrapes from the monitoring namespace.
+        - namespaceSelector:
+            matchLabels:
+              name: monitoring

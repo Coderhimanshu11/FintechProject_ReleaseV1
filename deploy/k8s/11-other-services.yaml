@@ -1,0 +1,283 @@
+# The remaining services. Structure and rationale are documented once, on
+# 10-ledger-service.yaml; repeating those comments four times would be the same
+# duplication the Helm chart exists to avoid. Only the values differ.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-service
+  namespace: fintech
+  labels: {app.kubernetes.io/name: payment-service, app.kubernetes.io/part-of: fintech-platform}
+spec:
+  replicas: 2
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: payment-service}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: payment-service, app.kubernetes.io/part-of: fintech-platform}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/path: /actuator/prometheus, prometheus.io/port: "8082"}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: payment-service
+          image: ghcr.io/fintech/payment-service:REPLACED_BY_CI
+          ports: [{name: http, containerPort: 8082}]
+          envFrom:
+            - configMapRef: {name: platform-config}
+            - secretRef: {name: platform-secrets}
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/payment_db
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          startupProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 15, failureThreshold: 3}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: payment-service, namespace: fintech}
+spec:
+  selector: {app.kubernetes.io/name: payment-service}
+  ports: [{name: http, port: 8082, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: payment-service, namespace: fintech}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payment-service}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: identity-service
+  namespace: fintech
+  labels: {app.kubernetes.io/name: identity-service, app.kubernetes.io/part-of: fintech-platform}
+spec:
+  replicas: 2
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: identity-service}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: identity-service, app.kubernetes.io/part-of: fintech-platform}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/path: /actuator/prometheus, prometheus.io/port: "8083"}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: identity-service
+          image: ghcr.io/fintech/identity-service:REPLACED_BY_CI
+          ports: [{name: http, containerPort: 8083}]
+          envFrom:
+            - configMapRef: {name: platform-config}
+            - secretRef: {name: platform-secrets}
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/identity_db
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          startupProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 15, failureThreshold: 3}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: identity-service, namespace: fintech}
+spec:
+  selector: {app.kubernetes.io/name: identity-service}
+  ports: [{name: http, port: 8083, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: identity-service, namespace: fintech}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: identity-service}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: customer-service
+  namespace: fintech
+  labels: {app.kubernetes.io/name: customer-service, app.kubernetes.io/part-of: fintech-platform}
+spec:
+  replicas: 2
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: customer-service}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: customer-service, app.kubernetes.io/part-of: fintech-platform}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/path: /actuator/prometheus, prometheus.io/port: "8084"}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: customer-service
+          image: ghcr.io/fintech/customer-service:REPLACED_BY_CI
+          ports: [{name: http, containerPort: 8084}]
+          envFrom:
+            - configMapRef: {name: platform-config}
+            - secretRef: {name: platform-secrets}
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/customer_db
+            # Browser-facing: pre-signed URLs must carry an address the client can reach.
+            - name: CUSTOMER_STORAGE_ENDPOINT
+              value: https://objects.fintech.example
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          startupProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 15, failureThreshold: 3}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: customer-service, namespace: fintech}
+spec:
+  selector: {app.kubernetes.io/name: customer-service}
+  ports: [{name: http, port: 8084, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: customer-service, namespace: fintech}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: customer-service}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: intelligence-service
+  namespace: fintech
+  labels: {app.kubernetes.io/name: intelligence-service, app.kubernetes.io/part-of: fintech-platform}
+spec:
+  replicas: 2
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: intelligence-service}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: intelligence-service, app.kubernetes.io/part-of: fintech-platform}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/path: /actuator/prometheus, prometheus.io/port: "8086"}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: intelligence-service
+          image: ghcr.io/fintech/intelligence-service:REPLACED_BY_CI
+          ports: [{name: http, containerPort: 8086}]
+          envFrom:
+            - configMapRef: {name: platform-config}
+            - secretRef: {name: platform-secrets}
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/intel_db
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          startupProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 15, failureThreshold: 3}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: intelligence-service, namespace: fintech}
+spec:
+  selector: {app.kubernetes.io/name: intelligence-service}
+  ports: [{name: http, port: 8086, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: intelligence-service, namespace: fintech}
+spec:
+  minAvailable: 1
+  selector: {matchLabels: {app.kubernetes.io/name: intelligence-service}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: credit-service
+  namespace: fintech
+  labels: {app.kubernetes.io/name: credit-service, app.kubernetes.io/part-of: fintech-platform}
+spec:
+  replicas: 3
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app.kubernetes.io/name: credit-service}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: credit-service, app.kubernetes.io/part-of: fintech-platform}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/path: /actuator/prometheus, prometheus.io/port: "8085"}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: credit-service
+          image: ghcr.io/fintech/credit-service:REPLACED_BY_CI
+          ports: [{name: http, containerPort: 8085}]
+          envFrom:
+            - configMapRef: {name: platform-config}
+            - secretRef: {name: platform-secrets}
+          env:
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/credit_db
+            - name: CREDIT_LEDGER_BASE_URL
+              value: http://ledger-service:8081
+            # Disable the pod-local schedules: batch work runs as the CronJobs below, so
+            # replica count can never change how often interest is charged.
+            - name: CREDIT_BATCH_ACCRUAL_CRON
+              value: "-"
+            - name: CREDIT_BATCH_SWEEP_CRON
+              value: "-"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          startupProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 5, failureThreshold: 30}
+          readinessProbe: {httpGet: {path: /actuator/health/readiness, port: http}, periodSeconds: 10, failureThreshold: 3}
+          livenessProbe: {httpGet: {path: /actuator/health/liveness, port: http}, periodSeconds: 15, failureThreshold: 3}
+      volumes: [{name: tmp, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: credit-service, namespace: fintech}
+spec:
+  selector: {app.kubernetes.io/name: credit-service}
+  ports: [{name: http, port: 8085, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: credit-service, namespace: fintech}
+spec:
+  minAvailable: 2
+  selector: {matchLabels: {app.kubernetes.io/name: credit-service}}

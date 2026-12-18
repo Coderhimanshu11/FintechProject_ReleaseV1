@@ -1,0 +1,130 @@
+@import 'tailwindcss';
+
+/*
+ * A small, deliberate token set. Both themes are designed rather than one being an
+ * automatic inversion of the other: an inverted light palette produces grey-on-grey
+ * text and financial data has to stay legible.
+ */
+@theme {
+  --color-surface: #ffffff;
+  --color-surface-raised: #f7f8fa;
+  --color-surface-sunken: #eef0f4;
+  --color-border: #dfe3ea;
+  --color-ink: #101828;
+  --color-ink-secondary: #475467;
+  --color-ink-muted: #667085;
+
+  --color-brand: #1f5eff;
+  --color-brand-ink: #ffffff;
+
+  /* Status colours are reserved: never reused as a chart series. */
+  --color-positive: #067647;
+  --color-positive-soft: #ecfdf3;
+  --color-negative: #b42318;
+  --color-negative-soft: #fef3f2;
+  --color-warning: #b54708;
+  --color-warning-soft: #fffaeb;
+  --color-info: #175cd3;
+  --color-info-soft: #eff8ff;
+
+  /* Categorical series, assigned in fixed order and never cycled. */
+  --color-series-1: #1f5eff;
+  --color-series-2: #7f56d9;
+  --color-series-3: #0e9384;
+  --color-series-4: #dd2590;
+  --color-series-5: #b54708;
+  --color-series-6: #475467;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --color-surface: #0f1117;
+    --color-surface-raised: #171a21;
+    --color-surface-sunken: #1e222b;
+    --color-border: #2a2f3a;
+    --color-ink: #f2f4f7;
+    --color-ink-secondary: #b9c0cc;
+    --color-ink-muted: #8b93a1;
+
+    --color-brand: #6c93ff;
+    --color-brand-ink: #0f1117;
+
+    --color-positive: #47cd89;
+    --color-positive-soft: #0d2a1d;
+    --color-negative: #f97066;
+    --color-negative-soft: #2d1210;
+    --color-warning: #f79009;
+    --color-warning-soft: #2b1c05;
+    --color-info: #53b1fd;
+    --color-info-soft: #0c1d33;
+
+    --color-series-1: #6c93ff;
+    --color-series-2: #b28bff;
+    --color-series-3: #3ec9b6;
+    --color-series-4: #f670c7;
+    --color-series-5: #f79009;
+    --color-series-6: #98a2b3;
+  }
+}
+
+:root[data-theme='dark'] {
+  --color-surface: #0f1117;
+  --color-surface-raised: #171a21;
+  --color-surface-sunken: #1e222b;
+  --color-border: #2a2f3a;
+  --color-ink: #f2f4f7;
+  --color-ink-secondary: #b9c0cc;
+  --color-ink-muted: #8b93a1;
+  --color-brand: #6c93ff;
+  --color-brand-ink: #0f1117;
+  --color-positive: #47cd89;
+  --color-positive-soft: #0d2a1d;
+  --color-negative: #f97066;
+  --color-negative-soft: #2d1210;
+  --color-warning: #f79009;
+  --color-warning-soft: #2b1c05;
+  --color-info: #53b1fd;
+  --color-info-soft: #0c1d33;
+  --color-series-1: #6c93ff;
+  --color-series-2: #b28bff;
+  --color-series-3: #3ec9b6;
+  --color-series-4: #f670c7;
+  --color-series-5: #f79009;
+  --color-series-6: #98a2b3;
+}
+
+html,
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/*
+ * Amounts are tabular so digits align down a column. Without this, a statement's
+ * numbers wander and comparing them takes real effort.
+ */
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+}
+
+/* Visible focus, always. Removing the outline fails keyboard users silently. */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

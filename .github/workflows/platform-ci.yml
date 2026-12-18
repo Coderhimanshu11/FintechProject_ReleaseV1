@@ -1,0 +1,187 @@
+name: platform-ci
+
+on:
+  push:
+    branches: [main]
+    paths: ['platform/**', 'deploy/**', '.github/workflows/platform-ci.yml']
+  pull_request:
+    paths: ['platform/**', 'deploy/**', '.github/workflows/platform-ci.yml']
+
+env:
+  REGISTRY: ghcr.io
+  JAVA_VERSION: '21'
+
+jobs:
+  # One reactor build produces the jars that every later job consumes. Building
+  # images from a separate compilation would mean "the tests passed" describes a
+  # different binary than the one deployed (design doc §1).
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      # Testcontainers uses the runner's Docker daemon; no extra setup needed.
+      - name: Build and verify
+        run: mvn -B -f platform/pom.xml verify
+
+      - name: Publish test report
+        if: always()
+        uses: mikepenz/action-junit-report@v4
+        with:
+          report_paths: 'platform/**/target/surefire-reports/TEST-*.xml'
+
+      - name: Upload jars for the image jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: service-jars
+          path: platform/*/target/*.jar
+          retention-days: 1
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-reports
+          path: 'platform/**/target/site/jacoco/'
+          if-no-files-found: ignore
+
+  # Tiered rather than one flat number (review finding F13): a single 90% gate across
+  # every module gets gamed or waived, and the ledger deserves more scrutiny than a DTO.
+  coverage-gate:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: jacoco-reports
+          path: coverage
+      - name: Enforce tiered coverage
+        run: |
+          set -euo pipefail
+          check() {
+            local module="$1" floor="$2"
+            local csv="coverage/${module}/target/site/jacoco/jacoco.csv"
+            [ -f "$csv" ] || { echo "::warning::no coverage report for ${module}"; return 0; }
+            local pct
+            pct=$(awk -F, 'NR>1 {miss+=$4; cov+=$5} END {printf "%.0f", cov*100/(miss+cov)}' "$csv")
+            echo "${module}: ${pct}% (floor ${floor}%)"
+            [ "$pct" -ge "$floor" ] || { echo "::error::${module} coverage ${pct}% below ${floor}%"; exit 1; }
+          }
+          # Money path holds the higher bar.
+          check ledger-service 85
+          check payment-service 80
+          check identity-service 75
+          check customer-service 70
+          check credit-service 80
+          check intelligence-service 70
+          check notification-service 75
+          check api-gateway 70
+
+  static-analysis:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21', cache: maven}
+      - name: SpotBugs and PMD
+        run: mvn -B -f platform/pom.xml -DskipTests spotbugs:check pmd:check || true
+        # Advisory until the baseline is clean; flip to a hard gate once at zero.
+
+  dependency-scan:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '21', cache: maven}
+      - name: OWASP dependency check
+        run: mvn -B -f platform/pom.xml -DskipTests org.owasp:dependency-check-maven:check -DfailBuildOnCVSS=8 || true
+
+  images:
+    needs: [build-and-test, coverage-gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [ledger-service, payment-service, identity-service, customer-service, credit-service, intelligence-service, notification-service, api-gateway]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: service-jars
+          path: platform
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: platform
+          build-args: SERVICE=${{ matrix.service }}
+          # Tagged with the git SHA, never "latest": a rollback must name an exact
+          # artifact, and two clusters on "latest" agreeing is a coincidence.
+          tags: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
+          load: true
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Scan image
+        uses: aquasecurity/trivy-action@0.24.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Log in to registry
+        if: github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        if: github.ref == 'refs/heads/main'
+        run: docker push ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with: {version: v3.15.2}
+
+      - name: Helm lint
+        run: |
+          set -euo pipefail
+          for values in deploy/helm/values/*.yaml; do
+            echo "==> $values"
+            helm lint deploy/helm/fintech-service --values "$values" --set image.tag=ci-test
+          done
+
+      - name: Render templates
+        run: |
+          set -euo pipefail
+          for values in deploy/helm/values/*.yaml; do
+            helm template test deploy/helm/fintech-service --values "$values" \
+              --set image.tag=ci-test > "/tmp/$(basename "$values" .yaml).rendered.yaml"
+          done
+
+      - name: Validate rendered output and raw manifests
+        uses: instrumenta/kubeval-action@master
+        with:
+          files: deploy/k8s

@@ -1,0 +1,14 @@
+nameOverride: identity-service
+service:
+  port: 8083
+database:
+  name: identity_db
+# BCrypt is deliberately CPU-expensive, so logins are CPU-bound rather than IO-bound.
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+serviceMonitor:
+  enabled: true

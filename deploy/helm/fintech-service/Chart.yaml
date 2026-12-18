@@ -1,0 +1,9 @@
+apiVersion: v2
+name: fintech-service
+description: >-
+  One chart for every platform service. The services are deliberately shaped
+  identically - same probe semantics, same config pattern, same metrics - so six
+  bespoke charts would be six places to fix every future change.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

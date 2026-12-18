@@ -1,0 +1,120 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: credit-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5433/credit_db
+    username: platform
+    password: "${PLATFORM_POSTGRES_PASSWORD}"
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  data:
+    redis:
+      host: localhost
+      port: 6380
+  kafka:
+    bootstrap-servers: localhost:9093
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+
+platform:
+  outbox:
+    topic: fintech.credit.events.v1
+    dlq-topic: fintech.credit.events.v1.dlq
+    poll-interval-ms: 500
+    batch-size: 100
+    max-attempts: 10
+
+credit:
+  security:
+    enabled: ${PLATFORM_SECURITY_ENABLED:false}
+  topics:
+    customers: fintech.customer.events.v1
+  ledger:
+    base-url: ${CREDIT_LEDGER_BASE_URL:http://localhost:8081}
+    # Bounded on purpose: the saga must decide "activate or park" promptly rather than
+    # holding a thread while a customer waits for money that may already have moved.
+    connect-timeout-ms: 1000
+    read-timeout-ms: 3000
+  idempotency:
+    ttl-hours: 24
+  lending:
+    # The bank's own funding account in the ledger. Double entry means a disbursement
+    # must debit a real account — money cannot come from nowhere.
+    funding-account-id: ${CREDIT_FUNDING_ACCOUNT_ID:00000000-0000-0000-0000-000000000001}
+    max-principal-minor: 100000000        # 1,000,000.00
+    default-annual-rate-bp: 1200          # 12.00% nominal
+    max-debt-to-income-bp: 4000           # 40% of monthly income
+    min-risk-score: 40
+    grace-period-days: 5
+  batch:
+    recovery-after-seconds: 30
+    claim-batch-size: 100
+    accrual-cron: "0 30 0 * * *"
+    sweep-cron: "0 0 1 * * *"
+
+resilience4j:
+  retry:
+    instances:
+      ledger:
+        max-attempts: 3
+        wait-duration: 100ms
+        exponential-backoff-multiplier: 2
+        randomized-wait-factor: 0.5
+        # Only transport failures and 5xx. A 4xx is an answer from the ledger, and
+        # retrying an answer just gets the same answer more expensively.
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - org.springframework.web.client.HttpServerErrorException
+  circuitbreaker:
+    instances:
+      ledger:
+        sliding-window-size: 20
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+
+management:
+  metrics:
+    distribution:
+      # Buckets, not per-instance percentiles: a fleet quantile must be computed from
+      # summable buckets, and both Grafana and the alert rules query across every pod.
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 100ms,250ms,500ms,1s
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  otlp:
+    tracing:
+      endpoint: http://localhost:4318/v1/traces
+  tracing:
+    sampling:
+      probability: 1.0
+
+spring.security.oauth2.resourceserver.jwt.jwk-set-uri: http://localhost:8083/.well-known/jwks.json
+
+logging:
+  structured:
+    format:
+      console: ecs

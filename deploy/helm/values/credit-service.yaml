@@ -1,0 +1,14 @@
+nameOverride: credit-service
+service:
+  port: 8085
+database:
+  name: credit_db
+# Batch work is bursty and CPU-heavy relative to the API surface.
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+serviceMonitor:
+  enabled: true

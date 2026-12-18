@@ -1,0 +1,23 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:fintech;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+
+app:
+  jwt:
+    secret: "TWluaUZpbnRlY2gtVGVzdC1Pbmx5LUpXVC1TaWduaW5nLUtleS1Gb3ItQXV0b21hdGVkLVRlc3RzLTIwMjYtRG8tTm90LVVzZS1Jbi1Qcm9kdWN0aW9u"
+    expiration-ms: 3600000
+  kafka:
+    enabled: false
+  rate-limiter:
+    enabled: false

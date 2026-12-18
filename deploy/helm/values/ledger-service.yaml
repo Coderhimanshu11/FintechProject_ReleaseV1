@@ -1,0 +1,11 @@
+nameOverride: ledger-service
+service:
+  port: 8081
+database:
+  name: ledger_db
+# The money path: slow to scale down so it is never briefly under-provisioned.
+autoscaling:
+  maxReplicas: 12
+  scaleDownStabilizationSeconds: 600
+serviceMonitor:
+  enabled: true

@@ -1,0 +1,24 @@
+nameOverride: api-gateway
+service:
+  port: 8080
+# No database: the gateway is deliberately stateless (design §4).
+database:
+  name: ""
+# More replicas than any other service. It is the single point of failure for the whole
+# platform, so below two a single node drain takes everything offline.
+replicaCount: 3
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 20
+  targetCPUUtilizationPercentage: 60
+podDisruptionBudget:
+  minAvailable: 2
+resources:
+  requests:
+    cpu: 500m
+    memory: 512Mi
+  limits:
+    memory: 1Gi
+serviceMonitor:
+  enabled: true

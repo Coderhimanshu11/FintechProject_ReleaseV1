@@ -1,0 +1,11 @@
+nameOverride: customer-service
+service:
+  port: 8084
+database:
+  name: customer_db
+env:
+  # Pre-signed URLs are consumed by the browser, so this must be the public
+  # object-storage address, not an in-cluster service name.
+  CUSTOMER_STORAGE_ENDPOINT: https://objects.fintech.example
+serviceMonitor:
+  enabled: true

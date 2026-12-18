@@ -1,0 +1,197 @@
+# Alert rules encode the SLOs stated in each service design doc. Every rule carries a
+# runbook hint in its annotations: an alert that does not tell the on-call what to do
+# is a pager that trains people to ignore pagers.
+groups:
+  - name: money-correctness
+    rules:
+      # The only PAGE-severity rule in the platform: the books disagree with themselves.
+      - alert: LedgerReconciliationDrift
+        expr: ledger_recon_drift_accounts > 0 or ledger_recon_journal_imbalance_minor > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: "Ledger projection disagrees with the journal"
+          runbook: >-
+            Money is wrong. Freeze postings for the affected accounts, call
+            GET /v1/recon to identify drifting accounts, then rebuild the balance
+            projection from the journal. Do not resume until drift is zero.
+
+      # Without this, the rule above degrades silently: a reconciliation job that has
+      # stopped running reports its last known value forever, which will read as "0".
+      - alert: LedgerReconciliationStale
+        expr: >-
+          ledger_recon_drift_accounts < 0
+          or (time() - ledger_recon_last_success_epoch_seconds) > 600
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Ledger reconciliation has not completed recently"
+          runbook: >-
+            The drift gauges are no longer trustworthy. Check ledger-service scheduler
+            logs and database health. Treat drift as UNKNOWN, not zero, until this clears.
+
+      - alert: LedgerOverdraftRejectionSpike
+        expr: rate(ledger_overdraft_rejections_total[5m]) > 1
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Unusual rate of insufficient-funds rejections"
+          runbook: "Often a client bug or a stuck upstream balance sync rather than fraud."
+
+  - name: event-delivery
+    rules:
+      - alert: OutboxBacklogGrowing
+        expr: platform_outbox_backlog > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.service }} outbox backlog above 1000"
+          runbook: >-
+            The relay cannot publish. Check Kafka reachability and the relay logs;
+            events are safe in the database, so this is a delivery-lag incident,
+            not data loss.
+
+      - alert: ConsumerLagHigh
+        expr: kafka_consumer_fetch_manager_records_lag_max > 10000
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Consumer lag above 10k records"
+          runbook: "Scale consumers or check for a poison message stuck in retry."
+
+  - name: payment-health
+    rules:
+      - alert: PaymentsParkedAccumulating
+        expr: increase(payment_parked_total[10m]) > 10
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Payments parking on ledger unavailability"
+          runbook: >-
+            Check ledger-service health and the resilience4j circuit state. Parked
+            payments are safe and will be re-driven by the recovery job; the risk is
+            user-visible latency, not lost money.
+
+      - alert: LedgerCircuitBreakerOpen
+        expr: resilience4j_circuitbreaker_state{name="ledger",state="open"} == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Payment -> ledger circuit breaker is open"
+          runbook: "Ledger is failing or slow. Payments are parking, not failing."
+
+      - alert: PaymentsFailingClosedOnRisk
+        expr: increase(payment_risk_unavailable_total{policy="fail_closed"}[10m]) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Large payments rejected because the risk engine is unavailable"
+          runbook: >-
+            Restore intelligence-service. This is the fail-closed policy working as
+            designed; customers with large payments are being turned away.
+
+  - name: risk-and-identity
+    rules:
+      - alert: RiskAssessmentLatencyBudgetBreached
+        expr: histogram_quantile(0.99, sum(rate(risk_assessment_latency_seconds_bucket[5m])) by (le)) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Risk p99 above the 50ms budget"
+          runbook: >-
+            The synchronous path is the payment path. Check feature-store query plans;
+            the fix is never to raise the budget silently.
+
+      # An attacker replaying a stolen refresh token. Any occurrence is worth waking for.
+      - alert: RefreshTokenReuseDetected
+        expr: increase(auth_token_reuse_detected_total[5m]) > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: "Refresh token reuse detected"
+          runbook: >-
+            A rotated token was replayed: probable token theft. The affected family is
+            already revoked automatically. Identify the user, review recent payments on
+            their accounts, and force re-authentication.
+
+  - name: credit-correctness
+    rules:
+      # Paged for the same reason as ledger drift: a schedule that no longer sums to its
+      # principal means the bank is telling a customer they owe the wrong amount.
+      - alert: CreditScheduleDriftDetected
+        expr: credit_schedule_drift_loans > 0
+        for: 0m
+        labels: {severity: page}
+        annotations:
+          summary: "Loan schedules disagree with their principal"
+          runbook: >-
+            Identify the affected loans from the credit-service ERROR log, freeze
+            repayments on them, and regenerate the schedule from the loan's frozen terms
+            (principal, rate, term) to compare. Do not edit installments in place.
+
+      - alert: CreditScheduleDriftCheckStale
+        expr: >-
+          credit_schedule_drift_loans < 0
+          or (time() - credit_drift_check_last_success_epoch_seconds) > 1800
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Credit schedule drift check has not completed recently"
+          runbook: >-
+            The drift gauge is no longer trustworthy — treat drift as UNKNOWN, not zero.
+            Check credit-service scheduler logs and database health.
+
+      # Interest silently not charged is both lost revenue and a wrong customer balance,
+      # and nothing else in the system notices.
+      - alert: CreditAccrualStale
+        expr: (time() - credit_accrual_last_success_epoch_seconds) > 93600
+        for: 30m
+        labels: {severity: page}
+        annotations:
+          summary: "Daily interest accrual has not run in over 26 hours"
+          runbook: >-
+            Check the accrual CronJob. Reruns are safe: UNIQUE (line_id, accrual_date)
+            makes an already-charged line a no-op, so re-run for each missed date rather
+            than trying to compute a catch-up total by hand.
+
+  - name: credit-operations
+    rules:
+      - alert: LoansParkedAccumulating
+        expr: increase(credit_parked_total[10m]) > 5
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Loan disbursements parking on ledger unavailability"
+          runbook: >-
+            Parked loans are safe and will be re-driven by the recovery job with the same
+            deterministic entryRef. The risk is customers waiting, not lost money.
+
+      - alert: CreditRecoveryFailing
+        expr: increase(credit_recovery_errors_total[15m]) > 3
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "The disbursement recovery job is erroring"
+          runbook: >-
+            Parked loans are not draining. Check the ledger's health first; if the ledger
+            is fine, look for a single poison loan in the recovery logs.
+
+      - alert: CreditOverdueSpike
+        expr: increase(credit_overdue_installments[1h]) > 100
+        for: 30m
+        labels: {severity: info}
+        annotations:
+          summary: "Overdue installments rising sharply"
+          runbook: "A portfolio-quality signal, not a software fault. Route to credit risk."
+
+  - name: kyc-operations
+    rules:
+      - alert: KycReviewBacklog
+        expr: kyc_pending_review > 100
+        for: 30m
+        labels: {severity: info}
+        annotations:
+          summary: "KYC review queue above 100"
+          runbook: >-
+            An operations capacity signal, not a software fault: customers cannot
+            transact until reviewed.

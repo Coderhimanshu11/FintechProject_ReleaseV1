@@ -1,0 +1,71 @@
+spring:
+  application:
+    name: mini-fintech
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/fintech_db
+    username: fintech_user
+    password: "${LEGACY_POSTGRES_PASSWORD}"
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+  flyway:
+    enabled: true
+
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.trusted.packages: org.example.fintech.event
+        spring.json.value.default.type: org.example.fintech.event.TransactionEvent
+        spring.json.use.type.headers: false
+
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
+app:
+  loan:
+    annual-rate-pct: 12.0
+  storage:
+    location: uploads
+  ai:
+    api-key: "${ANTHROPIC_API_KEY:}"
+    model: claude-opus-5
+  jwt:
+    # Dev-only secret (base64). Override via APP_JWT_SECRET in any real deployment.
+    secret: "${APP_JWT_SECRET}"
+    expiration-ms: 86400000
+  kafka:
+    enabled: true
+    topic: fintech.transactions
+  rate-limiter:
+    enabled: true
+    limit: 20
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics

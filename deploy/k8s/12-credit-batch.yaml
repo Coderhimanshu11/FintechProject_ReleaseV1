@@ -1,0 +1,99 @@
+# Credit batch jobs.
+#
+# These run as CronJobs rather than as pod-local @Scheduled methods so that replica count
+# can never change how often interest is charged. Both operations are idempotent by date
+# (UNIQUE (line_id, accrual_date) for accrual; a set-based status transition for the
+# sweep), so a retry, an overlap, or a manual replay of a missed day are all safe.
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: credit-interest-accrual
+  namespace: fintech
+  labels: {app.kubernetes.io/name: credit-service, app.kubernetes.io/component: batch}
+spec:
+  schedule: "30 0 * * *"
+  timeZone: "Etc/UTC"
+  # Forbid, not Allow: two overlapping runs are made harmless by the unique constraint,
+  # but they would double the database load for no benefit.
+  concurrencyPolicy: Forbid
+  # A missed window must still run — interest silently not charged is revenue loss and a
+  # wrong customer balance. 6 hours is long enough to survive a node drain.
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              env:
+                - name: BATCH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: platform-secrets, key: CREDIT_BATCH_TOKEN}
+              command:
+                - sh
+                - -c
+                # --fail makes a non-2xx exit non-zero so the Job actually fails and
+                # retries, instead of curl happily reporting success on an HTTP 500.
+                - >-
+                  curl --fail --silent --show-error --max-time 3000
+                  -H "Authorization: Bearer $BATCH_TOKEN"
+                  -X POST http://credit-service:8085/internal/batch/accrual
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 128Mi}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: credit-installment-sweep
+  namespace: fintech
+  labels: {app.kubernetes.io/name: credit-service, app.kubernetes.io/component: batch}
+spec:
+  # After accrual, so a line charged this morning is already reflected.
+  schedule: "0 1 * * *"
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 21600
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: OnFailure
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              env:
+                - name: BATCH_TOKEN
+                  valueFrom:
+                    secretKeyRef: {name: platform-secrets, key: CREDIT_BATCH_TOKEN}
+              command:
+                - sh
+                - -c
+                - >-
+                  curl --fail --silent --show-error --max-time 1500
+                  -H "Authorization: Bearer $BATCH_TOKEN"
+                  -X POST http://credit-service:8085/internal/batch/sweep
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 128Mi}
